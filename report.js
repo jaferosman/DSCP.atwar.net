@@ -2879,6 +2879,8 @@
     const asOf = R.meta.monthStockAsOf || "2026-10-31";
     const asOfLabel = asOf === "2026-10-31"
       ? "31 أكتوبر 2026"
+      : asOf === "2026-11-21"
+        ? "21 نوفمبر 2026"
       : asOf === "2026-11-14"
         ? "14 نوفمبر 2026"
         : asOf;
@@ -3181,7 +3183,7 @@
     const monthKey = { 7: "jul", 8: "aug", 9: "sep", 10: "oct", 11: "nov" };
     const targets = [
       { id: "2026-q3", label: "الربع الثالث 2026", rate: 0.1, months: [7, 8, 9], span: "يوليو إلى سبتمبر", partial: false },
-      { id: "2026-q4", label: "الربع الرابع 2026", rate: 0.2, months: [10, 11], span: "أكتوبر إلى 14 نوفمبر", partial: true },
+      { id: "2026-q4", label: "الربع الرابع 2026", rate: 0.2, months: [10, 11], span: "أكتوبر إلى 21 نوفمبر", partial: true },
     ];
     const bases = new Map();
     R.items.forEach((item) => {
