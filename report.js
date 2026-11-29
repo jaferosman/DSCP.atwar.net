@@ -356,41 +356,41 @@
     { key: "valueRate", label: "إنجاز القيمة", type: "num", html: (row) => rate(row.valueRate) },
   ];
 
-  function openingMatrix(kind) {
-    const groupOf = new Map(R.itemPerf.map((item) => [item.sku, item.group]));
-    const groups = R.groups.slice();
-    const cells = new Map();
-    R.items.forEach((item) => {
-      const group = groupOf.get(item.sku) || 0;
-      const key = `${item.sector}\0${group}`;
-      const cell = cells.get(key) || { qty: 0, value: 0 };
-      cell.qty += item.openQty || 0;
-      cell.value += item.openValue || 0;
-      cells.set(key, cell);
+  function clearanceRows() {
+    return R.sectors.map((row) => {
+      const openQty = row.openQty || 0;
+      const openValue = row.openValue || 0;
+      const soldQty = row.netQty || 0;
+      const soldCost = row.cogs || 0;
+      return {
+        name: row.name,
+        openQty,
+        openValue,
+        soldQty,
+        soldCost,
+        remainQty: openQty - soldQty,
+        remainCost: openValue - soldCost,
+        qtyClear: openQty ? soldQty / openQty : null,
+        costClear: openValue ? soldCost / openValue : null,
+      };
     });
-    if ([...cells.keys()].some((key) => key.endsWith("\u00000") && (cells.get(key).qty || cells.get(key).value))) {
-      groups.push({ id: 0, name: "بدون مجموعة" });
-    }
-    const read = (sector, group) => {
-      const cell = cells.get(`${sector}\0${group}`);
-      return cell ? cell[kind] : 0;
-    };
-    const head = groups.map((group) => `<th class="numcol">${esc(group.name)}</th>`).join("");
-    const body = R.sectors.map((sector) => {
-      const cellsHtml = groups.map((group) => `<td class="numcol">${num(read(sector.name, group.id), kind === "qty" ? "qty" : "money")}</td>`).join("");
-      const total = groups.reduce((sum, group) => sum + read(sector.name, group.id), 0);
-      return `<tr><td class="stick">${esc(sector.name)}</td>${cellsHtml}<td class="numcol">${num(total, kind === "qty" ? "qty" : "money")}</td></tr>`;
-    }).join("");
-    const footCells = groups.map((group) => {
-      const total = R.sectors.reduce((sum, sector) => sum + read(sector.name, group.id), 0);
-      return `<td class="numcol">${num(total, kind === "qty" ? "qty" : "money")}</td>`;
-    }).join("");
-    const grand = R.sectors.reduce((sum, sector) => sum + groups.reduce((inner, group) => inner + read(sector.name, group.id), 0), 0);
-    return `<div class="table-wrap open"><table class="matrix"><thead><tr><th class="stick">القطاع</th>${head}<th class="numcol">الإجمالي</th></tr></thead><tbody>${body}</tbody><tfoot><tr><td class="stick">الإجمالي</td>${footCells}<td class="numcol">${num(grand, kind === "qty" ? "qty" : "money")}</td></tr></tfoot></table></div>`;
   }
+
+  const clearanceColumns = [
+    { key: "name", label: "القطاع", type: "text", stick: true, clip: true, html: (row) => esc(row.name) },
+    { key: "openQty", label: "الكمية الافتتاحية", type: "num", html: (row) => num(row.openQty, "qty") },
+    { key: "openValue", label: "التكلفة الافتتاحية", type: "num", html: (row) => num(row.openValue, "money") },
+    { key: "soldQty", label: "الكمية المباعة", type: "num", html: (row) => num(row.soldQty, "qty") },
+    { key: "soldCost", label: "تكلفة المباع", type: "num", html: (row) => num(row.soldCost, "money") },
+    { key: "remainQty", label: "الكمية المتبقية", type: "num", html: (row) => num(row.remainQty, "qty") },
+    { key: "remainCost", label: "تكلفة المتبقي", type: "num", html: (row) => num(row.remainCost, "money") },
+    { key: "qtyClear", label: "نسبة التصريف كمية", type: "num", html: (row) => rate(row.qtyClear) },
+    { key: "costClear", label: "نسبة التصريف تكلفة", type: "num", html: (row) => rate(row.costClear) },
+  ];
 
   function renderAsnaf() {
     const t = R.totals;
+    const costClear = t.openValue ? t.cogs / t.openValue : null;
     const app = document.getElementById("app");
     const options = R.sectors.map((row) => `<option value="${esc(row.name)}">${esc(row.name)}</option>`).join("");
     app.innerHTML = `
@@ -398,22 +398,15 @@
         { label: "القطاعات", html: num(R.meta.sectorCount, "qty") },
         { label: "الأصناف", html: num(R.meta.itemCount, "qty") },
         { label: "إنجاز الكمية", html: rate(t.qtyRate), tone: "gold" },
-        { label: "إنجاز القيمة", html: rate(t.valueRate), tone: "gold" },
+        { label: "إنجاز التكلفة", html: rate(costClear), tone: "gold" },
         { label: "قيمة المبيعات", html: num(t.salesValue, "money") },
         { label: "صافي الربح", html: num(t.profit, "profit"), tone: t.profit >= 0 ? "good" : "bad" },
       ])}
-      <div class="pair">
-        <section class="section">
-          <h2>الكميات الافتتاحية</h2>
-          <p class="lead">الصفوف قطاعات، والأعمدة مجموعات الرواكد.</p>
-          ${openingMatrix("qty")}
-        </section>
-        <section class="section">
-          <h2>القيم الافتتاحية</h2>
-          <p class="lead">قيمة الافتتاح بالتكلفة، بنفس تقسيم المجموعات.</p>
-          ${openingMatrix("value")}
-        </section>
-      </div>
+      <section class="section">
+        <h2>تصريف القطاعات</h2>
+        <p class="lead">الافتتاح والمباع والمتبقي ونسب التصريف بالكمية وبالتكلفة. انقر عنوان العمود للترتيب.</p>
+        <div id="clearance-table"></div>
+      </section>
       <section class="section">
         <h2>معدل الإنجاز حسب القطاع</h2>
         <p class="lead">طول الشريط من صفر إلى 30٪. اللون الأحمر دون 5٪، والذهبي من 5٪ إلى 15٪، والأخضر فوق 15٪.</p>
@@ -451,12 +444,17 @@
       </section>`;
 
     const state = { mode: "qty", sort: "name", dir: 1, itemSort: "openValue", itemDir: -1, q: "", sector: "all", view: "all", page: 0 };
+    const clearanceState = { sort: "openValue", dir: -1 };
     const pageSize = new URLSearchParams(location.search).has("print") ? 100000 : 40;
 
     function drawChart() {
       const key = state.mode === "qty" ? "qtyRate" : "valueRate";
       const rows = R.sectors.slice().sort((a, b) => (b[key] || -1) - (a[key] || -1));
       document.getElementById("rate-chart").innerHTML = hbars(rows, (row) => row.name, (row) => row[key] || 0, (value) => rate(value), 0.3, "rate");
+    }
+
+    function drawClearance() {
+      mountTable(document.getElementById("clearance-table"), clearanceColumns, clearanceRows(), clearanceState, drawClearance);
     }
 
     function drawSectors() {
@@ -548,6 +546,7 @@
       drawItems();
     });
 
+    drawClearance();
     drawChart();
     drawSectors();
     drawItems();
@@ -1302,6 +1301,9 @@
       <section class="section">
         <h2>تكلفة المباع حسب القطاع والشهر</h2>
         <p class="lead">بجانب اسم القطاع: إجمالي تكلفة التصريف للأشهر المعروضة ونسبته من تكلفة افتتاح القطاع. لكل شهر: تكلفة المباع ونسبتها من إجمالي ذلك الشهر. صف الإجمالي يعرض مجموع الشهر ونسبته من إجمالي تكلفة الافتتاح. الأشهر المعروضة الآن: ${esc(costMonthLabels)}.</p>
+        <div class="toolbar">
+          <button type="button" id="month-cost-export" class="action">تصدير تكلفة المباع إلى إكسل</button>
+        </div>
         <p class="scroll-hint">عمود الشهر الحالي يظهر جزئياً حتى يكتمل الشهر في بيانات التقرير. البطاقات وقراءة الحركة تعتمد الأشهر المكتملة فقط.</p>
         <div id="month-cost-table">${monthCostMatrixHtml(displayBundle)}</div>
       </section>
@@ -1333,6 +1335,63 @@
       </section>`;
 
     const state = { sort: "dQ", dir: -1, view: "all" };
+
+    function exportMonthCostWorkbook() {
+      const { months, rows: costRows, openTotal, monthTotals, clearedTotal } = displayBundle;
+      if (!months.length) return;
+      function cellXml(value) {
+        if (value == null || value === "") return `<Cell><Data ss:Type="String"></Data></Cell>`;
+        if (typeof value === "number" && Number.isFinite(value)) {
+          return `<Cell><Data ss:Type="Number">${value}</Data></Cell>`;
+        }
+        return `<Cell><Data ss:Type="String">${esc(value)}</Data></Cell>`;
+      }
+      const headers = [
+        "القطاع",
+        "التكلفة الافتتاحية",
+        ...months.map((month) => month.label),
+        "إجمالي تكلفة المباع",
+        "نسبة التصريف من الافتتاح",
+      ];
+      const body = costRows.map((row) => {
+        const values = [
+          row.name,
+          row.openValue || 0,
+          ...months.map((month) => row.costs[month.key] || 0),
+          row.cleared || 0,
+          row.ofOpen == null ? "" : row.ofOpen,
+        ];
+        return `<Row>${values.map(cellXml).join("")}</Row>`;
+      }).join("");
+      const footValues = [
+        "الإجمالي",
+        openTotal || 0,
+        ...months.map((month) => monthTotals[month.key] || 0),
+        clearedTotal || 0,
+        openTotal ? clearedTotal / openTotal : "",
+      ];
+      const foot = `<Row>${footValues.map(cellXml).join("")}</Row>`;
+      const head = `<Row>${headers.map((label) => `<Cell><Data ss:Type="String">${esc(label)}</Data></Cell>`).join("")}</Row>`;
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Worksheet ss:Name="تكلفة المباع">
+  <Table>${head}${body}${foot}</Table>
+ </Worksheet>
+</Workbook>`;
+      const blob = new Blob([xml], { type: "application/vnd.ms-excel;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const stamp = new Date().toISOString().slice(0, 10);
+      link.href = url;
+      link.download = `تكلفة_المباع_حسب_القطاع_والشهر_${stamp}.xls`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    }
+
     function visible() {
       if (state.view === "up") return rows.filter((row) => row.dQ > 0);
       if (state.view === "down") return rows.filter((row) => row.dQ < 0);
@@ -1353,6 +1412,7 @@
       document.getElementById("trend-meta").innerHTML = `القطاعات المعروضة ${num(current.length, "qty")}. كمية مضافة ${num(added, "deltaQty")}، وكمية متراجعة ${num(cut, "deltaQty")}.`;
       mountTable(document.getElementById("trend-table"), trendColumns, current, state, drawTable);
     }
+    document.getElementById("month-cost-export").addEventListener("click", exportMonthCostWorkbook);
     document.getElementById("trend-views").addEventListener("click", (event) => {
       const button = event.target.closest("button");
       if (!button) return;
@@ -2879,6 +2939,8 @@
     const asOf = R.meta.monthStockAsOf || "2026-10-31";
     const asOfLabel = asOf === "2026-10-31"
       ? "31 أكتوبر 2026"
+      : asOf === "2026-11-28"
+        ? "28 نوفمبر 2026"
       : asOf === "2026-11-21"
         ? "21 نوفمبر 2026"
       : asOf === "2026-11-14"
@@ -3183,7 +3245,7 @@
     const monthKey = { 7: "jul", 8: "aug", 9: "sep", 10: "oct", 11: "nov" };
     const targets = [
       { id: "2026-q3", label: "الربع الثالث 2026", rate: 0.1, months: [7, 8, 9], span: "يوليو إلى سبتمبر", partial: false },
-      { id: "2026-q4", label: "الربع الرابع 2026", rate: 0.2, months: [10, 11], span: "أكتوبر إلى 21 نوفمبر", partial: true },
+      { id: "2026-q4", label: "الربع الرابع 2026", rate: 0.2, months: [10, 11], span: "أكتوبر إلى 28 نوفمبر", partial: true },
     ];
     const bases = new Map();
     R.items.forEach((item) => {
