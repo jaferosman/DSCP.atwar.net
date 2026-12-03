@@ -1077,7 +1077,7 @@
     { key: "aug", label: "أغسطس", type: "num", html: (row) => num(row.aug, "qty") },
     { key: "sep", label: "سبتمبر", type: "num", html: (row) => num(row.sep, "qty") },
     { key: "oct", label: "أكتوبر", type: "num", html: (row) => num(row.oct, "qty") },
-    { key: "nov", label: "نوفمبر (جزئي)", type: "num", html: (row) => num(row.nov, "qty") },
+    { key: "nov", label: "نوفمبر", type: "num", html: (row) => num(row.nov, "qty") },
     { key: "d1", label: "سبتمبر − أغسطس", type: "num", html: (row) => num(row.d1, "deltaQty") },
     { key: "p1", label: "نسبة سبتمبر", type: "num", html: (row) => num(row.p1, "deltaPct") },
     { key: "d2", label: "أكتوبر − سبتمبر", type: "num", html: (row) => num(row.d2, "deltaQty") },
@@ -1330,7 +1330,7 @@
           <button type="button" data-view="turn" aria-pressed="false">انعكاس</button>
         </div>
         <p class="meta-line" id="trend-meta"></p>
-        <p class="scroll-hint">انقر عنوان العمود للترتيب. المسار يرسم أغسطس ثم سبتمبر ثم أكتوبر ثم نوفمبر الجزئي. محصلة الأشهر الثلاثة تبقى من أغسطس إلى أكتوبر.</p>
+        <p class="scroll-hint">انقر عنوان العمود للترتيب. المسار يرسم أغسطس ثم سبتمبر ثم أكتوبر ثم نوفمبر. محصلة الأشهر الثلاثة تبقى من أغسطس إلى أكتوبر.</p>
         <div id="trend-table"></div>
       </section>`;
 
@@ -1433,7 +1433,7 @@
     [8, "أغسطس"],
     [9, "سبتمبر"],
     [10, "أكتوبر"],
-    [11, "نوفمبر (جزئي)"],
+    [11, "نوفمبر"],
   ];
 
   function monthOptions() {
@@ -2939,6 +2939,8 @@
     const asOf = R.meta.monthStockAsOf || "2026-10-31";
     const asOfLabel = asOf === "2026-10-31"
       ? "31 أكتوبر 2026"
+      : asOf === "2026-11-30"
+        ? "30 نوفمبر 2026"
       : asOf === "2026-11-28"
         ? "28 نوفمبر 2026"
       : asOf === "2026-11-21"
@@ -3245,7 +3247,7 @@
     const monthKey = { 7: "jul", 8: "aug", 9: "sep", 10: "oct", 11: "nov" };
     const targets = [
       { id: "2026-q3", label: "الربع الثالث 2026", rate: 0.1, months: [7, 8, 9], span: "يوليو إلى سبتمبر", partial: false },
-      { id: "2026-q4", label: "الربع الرابع 2026", rate: 0.2, months: [10, 11], span: "أكتوبر إلى 28 نوفمبر", partial: true },
+      { id: "2026-q4", label: "الربع الرابع 2026", rate: 0.2, months: [10, 11], span: "أكتوبر إلى نوفمبر", partial: true },
     ];
     const bases = new Map();
     R.items.forEach((item) => {
