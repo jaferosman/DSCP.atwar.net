@@ -16,6 +16,7 @@
     ["tatawor.html", "pace", "تطور الأداء"],
     ["tahlil.html", "tahlil", "تحليل الأداء"],
     ["qaemat.html", "qaemat", "قائمة الرواكد"],
+    ["qima.html", "qima", "قيمة وتكلفة المباع"],
   ];
 
   function esc(value) {
@@ -304,6 +305,11 @@
           <span class="card-n">13</span>
           <div><h2>قائمة الرواكد</h2><p>التصنيف والافتتاح ومخزون نهاية الأسبوع وأسعار البيع المعتمدة والنظام.</p></div>
           <div class="card-stat"><strong class="num">${fmtQty((R.slowList || []).length || R.meta.itemCount)}</strong><span>صنف</span></div>
+        </a>
+        <a class="card" href="qima.html">
+          <span class="card-n">14</span>
+          <div><h2>قيمة وتكلفة المباع</h2><p>كمية المباع بالسعر المعتمد أو الأدنى في النظام، مع تكلفة أطوار وإجمالي القيمة والتكلفة.</p></div>
+          <div class="card-stat"><strong class="num">${fmtMoney(t.cogs)}</strong><span>تكلفة المباع</span></div>
         </a>
       </div>
       <section class="section" style="margin-top:1rem">
@@ -1434,6 +1440,7 @@
     [9, "سبتمبر"],
     [10, "أكتوبر"],
     [11, "نوفمبر"],
+    [12, "ديسمبر (جزئي)"],
   ];
 
   function monthOptions() {
@@ -1948,6 +1955,7 @@
     [9, "سبتمبر"],
     [10, "أكتوبر"],
     [11, "نوفمبر"],
+    [12, "ديسمبر (جزئي)"],
   ];
 
   function renderItemPerf() {
@@ -2939,6 +2947,12 @@
     const asOf = R.meta.monthStockAsOf || "2026-10-31";
     const asOfLabel = asOf === "2026-10-31"
       ? "31 أكتوبر 2026"
+      : asOf === "2026-12-11"
+        ? "11 ديسمبر 2026"
+      : asOf === "2026-12-12"
+        ? "12 ديسمبر 2026"
+      : asOf === "2026-12-05"
+        ? "5 ديسمبر 2026"
       : asOf === "2026-11-30"
         ? "30 نوفمبر 2026"
       : asOf === "2026-11-28"
@@ -3244,17 +3258,17 @@
   function renderInjaz(host) {
     const root = host || document.getElementById("app");
     const embedded = Boolean(host);
-    const monthKey = { 7: "jul", 8: "aug", 9: "sep", 10: "oct", 11: "nov" };
+    const monthKey = { 7: "jul", 8: "aug", 9: "sep", 10: "oct", 11: "nov", 12: "dec" };
     const targets = [
       { id: "2026-q3", label: "الربع الثالث 2026", rate: 0.1, months: [7, 8, 9], span: "يوليو إلى سبتمبر", partial: false },
-      { id: "2026-q4", label: "الربع الرابع 2026", rate: 0.2, months: [10, 11], span: "أكتوبر إلى نوفمبر", partial: true },
+      { id: "2026-q4", label: "الربع الرابع 2026", rate: 0.2, months: [10, 11, 12], span: "أكتوبر إلى 11 ديسمبر", partial: true },
     ];
     const bases = new Map();
     R.items.forEach((item) => {
       const name = item.sector || "بدون قطاع";
       let row = bases.get(name);
       if (!row) {
-        row = { name, openValue: 0, months: { 7: 0, 8: 0, 9: 0, 10: 0, 11: 0 } };
+        row = { name, openValue: 0, months: { 7: 0, 8: 0, 9: 0, 10: 0, 11: 0, 12: 0 } };
         bases.set(name, row);
       }
       const unit = item.unitCost || 0;
@@ -3373,6 +3387,262 @@
     draw();
   }
 
+  function renderQima() {
+    const slow = R.slowList || [];
+    const bySku = new Map((R.items || []).map((item) => [item.sku, item]));
+    const itemWeeks = R.itemWeeks || {};
+    const paceWeeks = (R.pace && R.pace.weeks) || [];
+    const paceMonths = (R.pace && R.pace.months) || [];
+    const monthKey = { 7: "jul", 8: "aug", 9: "sep", 10: "oct", 11: "nov", 12: "dec" };
+    const app = document.getElementById("app");
+    const state = {
+      q: "",
+      sector: "all",
+      group: "all",
+      priceSource: "all",
+      periodMode: "all",
+      periodId: "all",
+      sort: "soldValue",
+      dir: -1,
+    };
+
+    function sellPriceOf(row) {
+      if (row.approvedPrice != null && finite(row.approvedPrice)) {
+        return { price: row.approvedPrice, source: "approved", sourceLabel: "معتمد" };
+      }
+      if (row.systemPrice != null && finite(row.systemPrice)) {
+        return { price: row.systemPrice, source: "system", sourceLabel: "نظام أطوار" };
+      }
+      return { price: null, source: "missing", sourceLabel: "بدون سعر" };
+    }
+
+    function qtyFor(item, sku) {
+      if (state.periodMode === "month" && state.periodId !== "all") {
+        const key = monthKey[Number(state.periodId)];
+        return key ? item[key] || 0 : 0;
+      }
+      if (state.periodMode === "week" && state.periodId !== "all") {
+        const weeks = itemWeeks[sku] || {};
+        return weeks[state.periodId] || 0;
+      }
+      return item.netQty || 0;
+    }
+
+    function periodLabel() {
+      if (state.periodMode === "month" && state.periodId !== "all") {
+        const month = paceMonths.find((row) => String(row.id) === String(state.periodId));
+        return month ? `${month.label}${month.partial ? " (جزئي)" : ""}` : `شهر ${state.periodId}`;
+      }
+      if (state.periodMode === "week" && state.periodId !== "all") {
+        const week = paceWeeks.find((row) => row.id === state.periodId);
+        return week ? `${week.label}${week.partial ? " (جزئي)" : ""}` : state.periodId;
+      }
+      return "كل الفترة";
+    }
+
+    function buildRows() {
+      return slow.map((row) => {
+        const item = bySku.get(row.sku) || {};
+        const qty = qtyFor(item, row.sku);
+        const unitCost = row.unitCost != null ? row.unitCost : item.unitCost || 0;
+        const sell = sellPriceOf(row);
+        const soldCost = qty * (unitCost || 0);
+        const soldValue = sell.price == null ? null : qty * sell.price;
+        const spread = soldValue == null ? null : soldValue - soldCost;
+        return {
+          sku: row.sku,
+          name: row.name || item.name || "",
+          sector: row.sector || item.sector || "",
+          group: row.group,
+          groupName: row.groupName || "",
+          qty,
+          unitCost,
+          sellPrice: sell.price,
+          priceSource: sell.source,
+          priceSourceLabel: sell.sourceLabel,
+          soldCost,
+          soldValue,
+          spread,
+          margin: soldValue ? spread / soldValue : null,
+        };
+      });
+    }
+
+    const sectors = [...new Set(slow.map((row) => row.sector || (bySku.get(row.sku) || {}).sector).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ar"));
+
+    const columns = [
+      { key: "sku", label: "رقم الصنف", type: "text", stick: true, html: (row) => `<span class="sku">${esc(row.sku)}</span>` },
+      { key: "name", label: "الوصف", type: "text", clip: true, html: (row) => esc(row.name) },
+      { key: "sector", label: "القطاع", type: "text", clip: true, html: (row) => esc(row.sector) },
+      { key: "groupName", label: "مجموعة الرواكد", type: "text", html: (row) => esc(row.groupName) },
+      { key: "qty", label: "إجمالي كمية المبيعات", type: "num", html: (row) => num(row.qty, "qty") },
+      {
+        key: "sellPrice",
+        label: "السعر المستخدم",
+        type: "num",
+        html: (row) => {
+          const price = num(row.sellPrice, "money");
+          const belowCost = finite(row.sellPrice) && finite(row.unitCost) && row.sellPrice < row.unitCost;
+          const shown = belowCost ? `<span class="neg">${price}</span>` : price;
+          if (row.priceSource === "system") return `${shown}<span class="qty-meta">نظام أطوار</span>`;
+          if (row.priceSource === "missing") return `${shown}<span class="qty-meta">بدون سعر</span>`;
+          return `${shown}<span class="qty-meta">معتمد</span>`;
+        },
+      },
+      { key: "unitCost", label: "تكلفة الصنف (أطوار)", type: "num", html: (row) => num(row.unitCost, "money") },
+      { key: "soldCost", label: "إجمالي تكلفة المباع", type: "num", html: (row) => num(row.soldCost, "money") },
+      { key: "soldValue", label: "إجمالي قيمة المباع", type: "num", html: (row) => num(row.soldValue, "money") },
+      { key: "spread", label: "الفرق", type: "num", html: (row) => num(row.spread, "profit") },
+      { key: "margin", label: "الهامش", type: "num", html: (row) => num(row.margin, "pct") },
+    ];
+
+    function syncPeriodSelect() {
+      const select = document.getElementById("qima-period");
+      const wrap = document.getElementById("qima-period-wrap");
+      if (!select || !wrap) return;
+      if (state.periodMode === "all") {
+        wrap.hidden = true;
+        select.innerHTML = `<option value="all">كل الفترة</option>`;
+        state.periodId = "all";
+        return;
+      }
+      wrap.hidden = false;
+      if (state.periodMode === "month") {
+        select.innerHTML = paceMonths.map((month) => {
+          const mark = month.partial ? " (جزئي)" : "";
+          return `<option value="${esc(month.id)}">${esc(month.label)}${mark}</option>`;
+        }).join("");
+        if (!paceMonths.some((month) => String(month.id) === String(state.periodId))) {
+          state.periodId = paceMonths.length ? String(paceMonths[paceMonths.length - 1].id) : "all";
+        }
+      } else {
+        select.innerHTML = paceWeeks.map((week) => {
+          const mark = week.partial ? " (جزئي)" : "";
+          return `<option value="${esc(week.id)}">${esc(week.label)}${mark}</option>`;
+        }).join("");
+        if (!paceWeeks.some((week) => week.id === state.periodId)) {
+          state.periodId = paceWeeks.length ? paceWeeks[paceWeeks.length - 1].id : "all";
+        }
+      }
+      select.value = String(state.periodId);
+    }
+
+    function filtered() {
+      const query = state.q.trim();
+      return buildRows().filter((row) => {
+        if (state.sector !== "all" && row.sector !== state.sector) return false;
+        if (state.group !== "all" && String(row.group) !== String(state.group)) return false;
+        if (state.priceSource !== "all" && row.priceSource !== state.priceSource) return false;
+        if (state.periodMode !== "all" && Math.abs(row.qty || 0) < 1e-9) return false;
+        if (!query) return true;
+        return row.sku.includes(query) || (row.name || "").includes(query) || (row.sector || "").includes(query);
+      });
+    }
+
+    function draw() {
+      const view = filtered();
+      const qty = view.reduce((sum, row) => sum + (row.qty || 0), 0);
+      const soldCost = view.reduce((sum, row) => sum + (row.soldCost || 0), 0);
+      const soldValue = view.reduce((sum, row) => sum + (row.soldValue || 0), 0);
+      const spread = soldValue - soldCost;
+      const approvedCount = view.filter((row) => row.priceSource === "approved").length;
+      const systemCount = view.filter((row) => row.priceSource === "system").length;
+      const missingCount = view.filter((row) => row.priceSource === "missing").length;
+      document.getElementById("qima-kpis").innerHTML = kpis([
+        { label: "الأصناف", html: num(view.length, "qty") },
+        { label: "إجمالي كمية المبيعات", html: num(qty, "qty"), note: periodLabel() },
+        { label: "إجمالي تكلفة المباع", html: num(soldCost, "money"), note: "الكمية × تكلفة أطوار" },
+        { label: "إجمالي قيمة المباع", html: num(soldValue, "money"), note: "الكمية × السعر المستخدم" },
+        { label: "الفرق", html: num(spread, "profit"), tone: spread >= 0 ? "good" : "bad", note: "القيمة − التكلفة" },
+        { label: "مصدر السعر", html: num(approvedCount, "qty"), note: `معتمد ${fmtQty(approvedCount)} · نظام ${fmtQty(systemCount)} · بلا سعر ${fmtQty(missingCount)}` },
+      ]);
+      document.getElementById("qima-meta").innerHTML =
+        `الفترة: ${esc(periodLabel())}. المعروض ${num(view.length, "qty")} صنفاً. قيمة المباع المحسوبة ${num(soldValue, "money")} مقابل تكلفة ${num(soldCost, "money")}.`;
+      mountTable(document.getElementById("qima-table"), columns, view, state, draw);
+      const wrap = document.querySelector("#qima-table .table-wrap");
+      if (wrap) wrap.classList.add("open");
+    }
+
+    const sectorOptions = sectors.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("");
+    const groupButtons = (R.groups || []).map((group) => `<button type="button" data-group="${group.id}" aria-pressed="false">${esc(group.name)}</button>`).join("");
+
+    app.innerHTML = `
+      <div id="qima-kpis"></div>
+      <section class="section">
+        <h2>تسعير المباع</h2>
+        <p class="lead">لكل صنف: كمية المبيعات، السعر المستخدم، تكلفة أطوار، ثم إجمالي التكلفة والقيمة المحسوبين منهما. يمكن تصفية الكمية بكل الفترة أو بشهر أو بأسبوع.</p>
+        <div class="chips" id="qima-period-mode">
+          <button type="button" data-mode="all" aria-pressed="true">كل الفترة</button>
+          <button type="button" data-mode="month" aria-pressed="false">حسب الشهر</button>
+          <button type="button" data-mode="week" aria-pressed="false">حسب الأسبوع</button>
+        </div>
+        <div class="toolbar">
+          <label class="field" id="qima-period-wrap" hidden>الفترة
+            <select id="qima-period"></select>
+          </label>
+          <label class="field">بحث
+            <input id="qima-q" type="search" placeholder="رقم الصنف أو الوصف">
+          </label>
+          <label class="field">القطاع
+            <select id="qima-sector"><option value="all">كل القطاعات</option>${sectorOptions}</select>
+          </label>
+          <label class="field">مصدر السعر
+            <select id="qima-source">
+              <option value="all">كل المصادر</option>
+              <option value="approved">السعر المعتمد</option>
+              <option value="system">سعر نظام أطوار</option>
+              <option value="missing">بدون سعر</option>
+            </select>
+          </label>
+        </div>
+        <div class="chips" id="qima-groups">
+          <button type="button" data-group="all" aria-pressed="true">كل المجموعات</button>
+          ${groupButtons}
+        </div>
+        <p class="meta-line" id="qima-meta"></p>
+        <p class="scroll-hint">انقر عنوان العمود للترتيب. عند اختيار شهر أو أسبوع تُعرض الأصناف ذات الحركة فقط.</p>
+        <div id="qima-table"></div>
+      </section>`;
+
+    document.getElementById("qima-period-mode").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-mode]");
+      if (!button) return;
+      state.periodMode = button.dataset.mode;
+      document.querySelectorAll("#qima-period-mode button").forEach((node) => {
+        node.setAttribute("aria-pressed", String(node === button));
+      });
+      syncPeriodSelect();
+      draw();
+    });
+    document.getElementById("qima-period").addEventListener("change", (event) => {
+      state.periodId = event.target.value;
+      draw();
+    });
+    document.getElementById("qima-q").addEventListener("input", (event) => {
+      state.q = event.target.value;
+      draw();
+    });
+    document.getElementById("qima-sector").addEventListener("change", (event) => {
+      state.sector = event.target.value;
+      draw();
+    });
+    document.getElementById("qima-source").addEventListener("change", (event) => {
+      state.priceSource = event.target.value;
+      draw();
+    });
+    document.getElementById("qima-groups").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-group]");
+      if (!button) return;
+      state.group = button.dataset.group;
+      document.querySelectorAll("#qima-groups button").forEach((node) => {
+        node.setAttribute("aria-pressed", String(node === button));
+      });
+      draw();
+    });
+    syncPeriodSelect();
+    draw();
+  }
+
   bootChrome();
   const pages = {
     home: renderHome,
@@ -3390,6 +3660,7 @@
     injaz: renderInjaz,
     tahlil: renderTahlil,
     qaemat: renderQaemat,
+    qima: renderQima,
   };
   pages[PAGE]();
 })();
