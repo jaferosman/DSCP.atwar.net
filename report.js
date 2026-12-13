@@ -308,7 +308,7 @@
         </a>
         <a class="card" href="qima.html">
           <span class="card-n">14</span>
-          <div><h2>قيمة وتكلفة المباع</h2><p>كمية المباع بالسعر المعتمد أو الأدنى في النظام، مع تكلفة أطوار وإجمالي القيمة والتكلفة.</p></div>
+          <div><h2>قيمة وتكلفة المباع</h2><p>قيمة شهرية للكميات المباعة عبر أطوار ولوازم، مُسعَّرة بالمعتمد أو بأدنى شريحة في نظام أطوار.</p></div>
           <div class="card-stat"><strong class="num">${fmtMoney(t.cogs)}</strong><span>تكلفة المباع</span></div>
         </a>
       </div>
@@ -3400,18 +3400,20 @@
       sector: "all",
       group: "all",
       priceSource: "all",
-      periodMode: "all",
-      periodId: "all",
+      periodMode: "month",
+      periodId: paceMonths.length ? String(paceMonths[paceMonths.length - 1].id) : "all",
       sort: "soldValue",
       dir: -1,
     };
+    const monthSummaryState = { sort: "id", dir: 1 };
 
     function sellPriceOf(row) {
-      if (row.approvedPrice != null && finite(row.approvedPrice)) {
+      // Approved price only if recorded and non-zero; else lowest Atwar system tier.
+      if (row.approvedPrice != null && finite(row.approvedPrice) && Math.abs(row.approvedPrice) > 1e-9) {
         return { price: row.approvedPrice, source: "approved", sourceLabel: "معتمد" };
       }
-      if (row.systemPrice != null && finite(row.systemPrice)) {
-        return { price: row.systemPrice, source: "system", sourceLabel: "نظام أطوار" };
+      if (row.systemPrice != null && finite(row.systemPrice) && Math.abs(row.systemPrice) > 1e-9) {
+        return { price: row.systemPrice, source: "system", sourceLabel: "أدنى شريحة أطوار" };
       }
       return { price: null, source: "missing", sourceLabel: "بدون سعر" };
     }
@@ -3440,26 +3442,70 @@
       return "كل الفترة";
     }
 
-    function buildRows() {
+    function pricedRows() {
       return slow.map((row) => {
         const item = bySku.get(row.sku) || {};
-        const qty = qtyFor(item, row.sku);
         const unitCost = row.unitCost != null ? row.unitCost : item.unitCost || 0;
         const sell = sellPriceOf(row);
-        const soldCost = qty * (unitCost || 0);
-        const soldValue = sell.price == null ? null : qty * sell.price;
-        const spread = soldValue == null ? null : soldValue - soldCost;
         return {
           sku: row.sku,
           name: row.name || item.name || "",
           sector: row.sector || item.sector || "",
           group: row.group,
           groupName: row.groupName || "",
-          qty,
+          item,
           unitCost,
           sellPrice: sell.price,
           priceSource: sell.source,
           priceSourceLabel: sell.sourceLabel,
+        };
+      });
+    }
+
+    function withQty(baseRows) {
+      return baseRows.map((row) => {
+        const qty = qtyFor(row.item, row.sku);
+        const soldCost = qty * (row.unitCost || 0);
+        const soldValue = row.sellPrice == null ? null : qty * row.sellPrice;
+        const spread = soldValue == null ? null : soldValue - soldCost;
+        return {
+          ...row,
+          qty,
+          soldCost,
+          soldValue,
+          spread,
+          margin: soldValue ? spread / soldValue : null,
+        };
+      });
+    }
+
+    function monthSummaryRows(baseRows) {
+      return paceMonths.map((month) => {
+        const key = monthKey[Number(month.id)];
+        let qty = 0;
+        let soldCost = 0;
+        let soldValue = 0;
+        let pricedQty = 0;
+        let missingQty = 0;
+        baseRows.forEach((row) => {
+          const amount = key ? row.item[key] || 0 : 0;
+          if (Math.abs(amount) < 1e-9) return;
+          qty += amount;
+          soldCost += amount * (row.unitCost || 0);
+          if (row.sellPrice == null) missingQty += amount;
+          else {
+            pricedQty += amount;
+            soldValue += amount * row.sellPrice;
+          }
+        });
+        const spread = soldValue - soldCost;
+        return {
+          id: month.id,
+          label: month.label,
+          partial: month.partial,
+          qty,
+          pricedQty,
+          missingQty,
           soldCost,
           soldValue,
           spread,
@@ -3469,13 +3515,34 @@
     }
 
     const sectors = [...new Set(slow.map((row) => row.sector || (bySku.get(row.sku) || {}).sector).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ar"));
+    const baseRows = pricedRows();
+
+    const monthColumns = [
+      {
+        key: "label",
+        label: "الشهر",
+        type: "text",
+        html: (row) => `${esc(row.label)}${row.partial ? '<span class="qty-meta">جزئي</span>' : ""}`,
+      },
+      { key: "qty", label: "كمية المباع", type: "num", html: (row) => num(row.qty, "qty") },
+      { key: "soldValue", label: "قيمة المباع (معتمد/نظام)", type: "num", html: (row) => num(row.soldValue, "money") },
+      { key: "soldCost", label: "تكلفة المباع", type: "num", html: (row) => num(row.soldCost, "money") },
+      { key: "spread", label: "الفرق", type: "num", html: (row) => num(row.spread, "profit") },
+      { key: "margin", label: "الهامش", type: "num", html: (row) => num(row.margin, "pct") },
+      {
+        key: "missingQty",
+        label: "كمية بلا سعر",
+        type: "num",
+        html: (row) => (Math.abs(row.missingQty) < 1e-9 ? "—" : num(row.missingQty, "qty")),
+      },
+    ];
 
     const columns = [
       { key: "sku", label: "رقم الصنف", type: "text", stick: true, html: (row) => `<span class="sku">${esc(row.sku)}</span>` },
       { key: "name", label: "الوصف", type: "text", clip: true, html: (row) => esc(row.name) },
       { key: "sector", label: "القطاع", type: "text", clip: true, html: (row) => esc(row.sector) },
       { key: "groupName", label: "مجموعة الرواكد", type: "text", html: (row) => esc(row.groupName) },
-      { key: "qty", label: "إجمالي كمية المبيعات", type: "num", html: (row) => num(row.qty, "qty") },
+      { key: "qty", label: "كمية المباع", type: "num", html: (row) => num(row.qty, "qty") },
       {
         key: "sellPrice",
         label: "السعر المستخدم",
@@ -3484,14 +3551,14 @@
           const price = num(row.sellPrice, "money");
           const belowCost = finite(row.sellPrice) && finite(row.unitCost) && row.sellPrice < row.unitCost;
           const shown = belowCost ? `<span class="neg">${price}</span>` : price;
-          if (row.priceSource === "system") return `${shown}<span class="qty-meta">نظام أطوار</span>`;
+          if (row.priceSource === "system") return `${shown}<span class="qty-meta">أدنى شريحة أطوار</span>`;
           if (row.priceSource === "missing") return `${shown}<span class="qty-meta">بدون سعر</span>`;
           return `${shown}<span class="qty-meta">معتمد</span>`;
         },
       },
       { key: "unitCost", label: "تكلفة الصنف (أطوار)", type: "num", html: (row) => num(row.unitCost, "money") },
-      { key: "soldCost", label: "إجمالي تكلفة المباع", type: "num", html: (row) => num(row.soldCost, "money") },
-      { key: "soldValue", label: "إجمالي قيمة المباع", type: "num", html: (row) => num(row.soldValue, "money") },
+      { key: "soldCost", label: "تكلفة المباع", type: "num", html: (row) => num(row.soldCost, "money") },
+      { key: "soldValue", label: "قيمة المباع", type: "num", html: (row) => num(row.soldValue, "money") },
       { key: "spread", label: "الفرق", type: "num", html: (row) => num(row.spread, "profit") },
       { key: "margin", label: "الهامش", type: "num", html: (row) => num(row.margin, "pct") },
     ];
@@ -3527,16 +3594,34 @@
       select.value = String(state.periodId);
     }
 
-    function filtered() {
+    function scopeBase() {
       const query = state.q.trim();
-      return buildRows().filter((row) => {
+      return baseRows.filter((row) => {
         if (state.sector !== "all" && row.sector !== state.sector) return false;
         if (state.group !== "all" && String(row.group) !== String(state.group)) return false;
         if (state.priceSource !== "all" && row.priceSource !== state.priceSource) return false;
-        if (state.periodMode !== "all" && Math.abs(row.qty || 0) < 1e-9) return false;
         if (!query) return true;
         return row.sku.includes(query) || (row.name || "").includes(query) || (row.sector || "").includes(query);
       });
+    }
+
+    function filtered() {
+      return withQty(scopeBase()).filter((row) => {
+        if (state.periodMode !== "all" && Math.abs(row.qty || 0) < 1e-9) return false;
+        return true;
+      });
+    }
+
+    function drawMonthSummary() {
+      const rows = monthSummaryRows(scopeBase());
+      mountTable(document.getElementById("qima-month-table"), monthColumns, rows, monthSummaryState, drawMonthSummary);
+      const wrap = document.querySelector("#qima-month-table .table-wrap");
+      if (wrap) wrap.classList.add("open");
+      const qty = rows.reduce((sum, row) => sum + (row.qty || 0), 0);
+      const soldValue = rows.reduce((sum, row) => sum + (row.soldValue || 0), 0);
+      const soldCost = rows.reduce((sum, row) => sum + (row.soldCost || 0), 0);
+      document.getElementById("qima-month-meta").innerHTML =
+        `مجموع الأشهر المعروضة: كمية ${num(qty, "qty")}، قيمة ${num(soldValue, "money")}، تكلفة ${num(soldCost, "money")}. القيمة محسوبة بالسعر المعتمد أو أدنى شريحة أطوار، لا بأسعار فواتير لوازم.`;
     }
 
     function draw() {
@@ -3550,17 +3635,18 @@
       const missingCount = view.filter((row) => row.priceSource === "missing").length;
       document.getElementById("qima-kpis").innerHTML = kpis([
         { label: "الأصناف", html: num(view.length, "qty") },
-        { label: "إجمالي كمية المبيعات", html: num(qty, "qty"), note: periodLabel() },
-        { label: "إجمالي تكلفة المباع", html: num(soldCost, "money"), note: "الكمية × تكلفة أطوار" },
-        { label: "إجمالي قيمة المباع", html: num(soldValue, "money"), note: "الكمية × السعر المستخدم" },
+        { label: "كمية المباع", html: num(qty, "qty"), note: `${periodLabel()} · أطوار + لوازم` },
+        { label: "قيمة المباع", html: num(soldValue, "money"), note: "معتمد أو أدنى شريحة أطوار", big: true },
+        { label: "تكلفة المباع", html: num(soldCost, "money"), note: "الكمية × تكلفة أطوار" },
         { label: "الفرق", html: num(spread, "profit"), tone: spread >= 0 ? "good" : "bad", note: "القيمة − التكلفة" },
-        { label: "مصدر السعر", html: num(approvedCount, "qty"), note: `معتمد ${fmtQty(approvedCount)} · نظام ${fmtQty(systemCount)} · بلا سعر ${fmtQty(missingCount)}` },
+        { label: "مصدر السعر", html: num(approvedCount, "qty"), note: `معتمد ${fmtQty(approvedCount)} · شريحة ${fmtQty(systemCount)} · بلا سعر ${fmtQty(missingCount)}` },
       ]);
       document.getElementById("qima-meta").innerHTML =
-        `الفترة: ${esc(periodLabel())}. المعروض ${num(view.length, "qty")} صنفاً. قيمة المباع المحسوبة ${num(soldValue, "money")} مقابل تكلفة ${num(soldCost, "money")}.`;
+        `تفصيل الأصناف للفترة: ${esc(periodLabel())}. المعروض ${num(view.length, "qty")} صنفاً. قيمة المباع ${num(soldValue, "money")} مقابل تكلفة ${num(soldCost, "money")}.`;
       mountTable(document.getElementById("qima-table"), columns, view, state, draw);
       const wrap = document.querySelector("#qima-table .table-wrap");
       if (wrap) wrap.classList.add("open");
+      drawMonthSummary();
     }
 
     const sectorOptions = sectors.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("");
@@ -3569,15 +3655,22 @@
     app.innerHTML = `
       <div id="qima-kpis"></div>
       <section class="section">
-        <h2>تسعير المباع</h2>
-        <p class="lead">لكل صنف: كمية المبيعات، السعر المستخدم، تكلفة أطوار، ثم إجمالي التكلفة والقيمة المحسوبين منهما. يمكن تصفية الكمية بكل الفترة أو بشهر أو بأسبوع.</p>
+        <h2>القيمة الشهرية للمبيعات</h2>
+        <p class="lead">لوازم تبيع غالباً بأسعار أعلى من المعتمد. الصفحة تجمع كميات المباع عبر أطوار (لعملاء أطوار) وعبر لوازم، ثم تُسعِّرها بالسعر المعتمد إن وُجد، وإلا بأدنى سعر في شرائح نظام أطوار، لعرض قيمة شهرية موحّدة للمقارنة.</p>
+        <p class="meta-line" id="qima-month-meta"></p>
+        <p class="scroll-hint">انقر عنوان العمود للترتيب.</p>
+        <div id="qima-month-table"></div>
+      </section>
+      <section class="section">
+        <h2>تفصيل الأصناف</h2>
+        <p class="lead">نفس أساس التسعير أعلاه، مع إمكانية عرض شهر أو أسبوع أو كل الفترة، وتصفية القطاع والمجموعة ومصدر السعر.</p>
         <div class="chips" id="qima-period-mode">
-          <button type="button" data-mode="all" aria-pressed="true">كل الفترة</button>
-          <button type="button" data-mode="month" aria-pressed="false">حسب الشهر</button>
+          <button type="button" data-mode="all" aria-pressed="false">كل الفترة</button>
+          <button type="button" data-mode="month" aria-pressed="true">حسب الشهر</button>
           <button type="button" data-mode="week" aria-pressed="false">حسب الأسبوع</button>
         </div>
         <div class="toolbar">
-          <label class="field" id="qima-period-wrap" hidden>الفترة
+          <label class="field" id="qima-period-wrap">الفترة
             <select id="qima-period"></select>
           </label>
           <label class="field">بحث
@@ -3590,7 +3683,7 @@
             <select id="qima-source">
               <option value="all">كل المصادر</option>
               <option value="approved">السعر المعتمد</option>
-              <option value="system">سعر نظام أطوار</option>
+              <option value="system">أدنى شريحة أطوار</option>
               <option value="missing">بدون سعر</option>
             </select>
           </label>
